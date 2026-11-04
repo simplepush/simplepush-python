@@ -569,19 +569,32 @@ class SubmissionAudio(_DownloadableFile):
 class Submission:
     """A submission (`submissionCreated`) — self-authored user content with no
     associated task: a task reply minus the task and author fields. Carries an
-    optional text `body` plus an optional `photo`, `file`, `audio` clip, and
-    `location`, each independently present. Body text decrypts via the client's
-    keyring (configured passwords/topics/org keys); `photo`/`file`/`audio` are
-    downloadable, and `location` is an inline value decrypted via the body's
-    marker."""
+    optional text `body`, lists of up to 10 `photos`, `files` and `audios`
+    (possibly empty), and an optional `location`. Body text decrypts via the
+    client's keyring (configured passwords/topics/org keys); every photo, file
+    and audio clip is downloadable, and `location` is an inline value decrypted
+    via the body's marker. `photo`/`file`/`audio` are the first entry of each
+    list, or None."""
     id: str | None
     body: TextBody | None
-    photo: SubmissionFile | None
-    file: SubmissionFile | None
-    audio: SubmissionAudio | None
+    photos: list[SubmissionFile]
+    files: list[SubmissionFile]
+    audios: list[SubmissionAudio]
     location: Location | None
     created_at: str | None
     raw: Event
+
+    @property
+    def photo(self) -> SubmissionFile | None:
+        return self.photos[0] if self.photos else None
+
+    @property
+    def file(self) -> SubmissionFile | None:
+        return self.files[0] if self.files else None
+
+    @property
+    def audio(self) -> SubmissionAudio | None:
+        return self.audios[0] if self.audios else None
 
 
 # Typed submitted-input values (a tagged union). Each is a dataclass, so they
@@ -1107,9 +1120,7 @@ def _wrap_reply(ev: Event, decryptor, files) -> "Reply | SubtaskCanceled | TaskD
     )
 
 
-def _wrap_submission_file(f: dict | None, ctx) -> SubmissionFile | None:
-    if not f:
-        return None
+def _wrap_submission_file(f: dict, ctx) -> SubmissionFile:
     return SubmissionFile(
         id=f.get("id"),
         content_type=f.get("contentType"),
@@ -1120,9 +1131,7 @@ def _wrap_submission_file(f: dict | None, ctx) -> SubmissionFile | None:
     )
 
 
-def _wrap_submission_audio(a: dict | None, ctx) -> SubmissionAudio | None:
-    if not a:
-        return None
+def _wrap_submission_audio(a: dict, ctx) -> SubmissionAudio:
     return SubmissionAudio(
         id=a.get("id"),
         content_type=a.get("contentType"),
@@ -1143,9 +1152,9 @@ def _wrap_submission(ev: Event, decryptor, files) -> Submission:
     return Submission(
         id=submission.get("id"),
         body=_wrap_reply_body(submission.get("body"), marker, decryptor),
-        photo=_wrap_submission_file(submission.get("photo"), ctx),
-        file=_wrap_submission_file(submission.get("file"), ctx),
-        audio=_wrap_submission_audio(submission.get("audio"), ctx),
+        photos=[_wrap_submission_file(f, ctx) for f in submission.get("photos") or []],
+        files=[_wrap_submission_file(f, ctx) for f in submission.get("files") or []],
+        audios=[_wrap_submission_audio(a, ctx) for a in submission.get("audios") or []],
         location=_wrap_reply_location(submission.get("location"), marker, decryptor),
         created_at=submission.get("createdAt"),
         raw=ev,
@@ -2069,7 +2078,7 @@ class Submissions:
     """Typed stream of `Submission`s for the client's shared feed. Submissions
     are unsolicited (no send, no per-entity demux), so this filters the whole
     feed for `submissionCreated` events and wraps each — body text decrypted via
-    the client keyring, `photo`/`file` bound as downloadable. Delivers
+    the client keyring, `photos`/`files`/`audios` bound as downloadable. Delivers
     submissions from now on: one created before the first read is skipped, by
     this machine's clock. Stops after `timeout` seconds of silence (None =
     forever)."""

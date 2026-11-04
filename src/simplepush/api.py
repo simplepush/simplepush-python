@@ -494,10 +494,10 @@ class _BaseClient:
 
     def submissions(self, *, timeout: float | None = None) -> Submissions:
         """Observe `Submission`s arriving on this client's stream — self-authored
-        user content (text body + optional photo/file) with no associated task; a
-        task reply without the task. Available on both `Client`
-        and `OrgClient`. Body text decrypts via this client's keyring; `photo`/
-        `file` are downloadable (`read()` / `save()`). Delivers submissions
+        user content (text body + lists of photos/files/audio clips) with no
+        associated task; a task reply without the task. Available on both
+        `Client` and `OrgClient`. Body text decrypts via this client's keyring;
+        `photos`/`files`/`audios` are downloadable (`read()` / `save()`). Delivers submissions
         from now on: one created before the first read is skipped, by this
         machine's clock. Stops after `timeout` seconds of silence."""
         return self._build_submissions(timeout, self._default_password)

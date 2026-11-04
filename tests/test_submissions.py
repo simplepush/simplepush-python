@@ -1,5 +1,5 @@
 """Unit tests for observing submissions (the `Submission` view, body decryption
-via the keyring, and downloadable photo/file). No network: a stub transport
+via the keyring, and downloadable photos/files/audios). No network: a stub transport
 stands in for the presign POST + S3 GET.
 
 Run with `python3 -m unittest discover tests` from python-library/.
@@ -77,15 +77,53 @@ class WrapSubmissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sub.body, TextBody(text="hello"))
         self.assertIsNone(sub.photo)
         self.assertIsNone(sub.file)
+        self.assertEqual((sub.photos, sub.files, sub.audios), ([], [], []))
+
+    async def test_lists_of_photos_files_and_audios_are_downloadable(self):
+        blob = b"submission list bytes"
+        transport = StubTransport(blob)
+        meta = {"contentType": "image/jpeg", "checksumSha256": _checksum(blob), "size": len(blob)}
+        photos = [dict(meta, id="sbf-p1"), dict(meta, id="sbf-p2"), dict(meta, id="sbf-p3")]
+        files = [dict(meta, id="sbf-f1", contentType="application/pdf", filename="a.pdf"),
+                 dict(meta, id="sbf-f2", contentType="text/plain", filename="b.txt")]
+        audios = [dict(meta, id="sba-a1", contentType="audio/mpeg", durationSeconds=1.5),
+                  dict(meta, id="sba-a2", contentType="audio/mpeg", durationSeconds=2.0)]
+        ev = _event({
+            "id": "sbm-9",
+            "photos": photos, "files": files, "audios": audios,
+            # The single fields repeat the first entry of each list.
+            "photo": photos[0], "file": files[0], "audio": audios[0],
+        })
+        sub = _wrap_submission(ev, None, self._binder(transport))
+        self.assertEqual([p.id for p in sub.photos], ["sbf-p1", "sbf-p2", "sbf-p3"])
+        self.assertEqual([f.filename for f in sub.files], ["a.pdf", "b.txt"])
+        self.assertEqual([a.duration_seconds for a in sub.audios], [1.5, 2.0])
+        self.assertTrue(all(isinstance(p, SubmissionFile) for p in sub.photos + sub.files))
+        self.assertTrue(all(isinstance(a, SubmissionAudio) for a in sub.audios))
+        self.assertEqual(sub.photo, sub.photos[0])
+        self.assertEqual(sub.file, sub.files[0])
+        self.assertEqual(sub.audio, sub.audios[0])
+        for item in sub.photos + sub.files + sub.audios:
+            self.assertEqual(await item.read(), blob)
+        self.assertEqual(transport.presign_calls, [
+            ("submissions", "sbm-9", "files", i)
+            for i in ["sbf-p1", "sbf-p2", "sbf-p3", "sbf-f1", "sbf-f2", "sba-a1", "sba-a2"]
+        ])
+
+    def test_empty_lists_mean_no_attachments(self):
+        ev = _event({"id": "sbm-11", "photos": [], "files": [], "audios": []})
+        sub = _wrap_submission(ev, None, None)
+        self.assertEqual((sub.photos, sub.files, sub.audios), ([], [], []))
+        self.assertIsNone(sub.photo)
 
     async def test_photo_and_file_are_downloadable_against_submission_path(self):
         blob = b"submission photo bytes"
         transport = StubTransport(blob)
         ev = _event({
             "id": "sbm-3",
-            "photo": {"id": "sbf-1", "contentType": "image/jpeg", "checksumSha256": _checksum(blob), "size": len(blob)},
-            "file": {"id": "sbf-2", "contentType": "application/pdf", "checksumSha256": _checksum(blob),
-                     "size": len(blob), "filename": "doc.pdf"},
+            "photos": [{"id": "sbf-1", "contentType": "image/jpeg", "checksumSha256": _checksum(blob), "size": len(blob)}],
+            "files": [{"id": "sbf-2", "contentType": "application/pdf", "checksumSha256": _checksum(blob),
+                       "size": len(blob), "filename": "doc.pdf"}],
         })
         sub = _wrap_submission(ev, None, self._binder(transport))
         self.assertIsInstance(sub.photo, SubmissionFile)
@@ -102,8 +140,8 @@ class WrapSubmissionTest(unittest.IsolatedAsyncioTestCase):
         transport = StubTransport(blob)
         ev = _event({
             "id": "sbm-8",
-            "audio": {"id": "sba-1", "contentType": "audio/mpeg", "checksumSha256": _checksum(blob),
-                      "size": len(blob), "durationSeconds": 5.25, "filename": "voice.mp3"},
+            "audios": [{"id": "sba-1", "contentType": "audio/mpeg", "checksumSha256": _checksum(blob),
+                        "size": len(blob), "durationSeconds": 5.25, "filename": "voice.mp3"}],
         })
         sub = _wrap_submission(ev, None, self._binder(transport))
         self.assertIsInstance(sub.audio, SubmissionAudio)
@@ -113,8 +151,8 @@ class WrapSubmissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.presign_calls, [("submissions", "sbm-8", "files", "sba-1")])
 
     async def test_unbound_file_rejects_download(self):
-        ev = _event({"id": "sbm-4", "photo": {"id": "sbf-9", "contentType": "image/png",
-                                              "checksumSha256": None, "size": 1}})
+        ev = _event({"id": "sbm-4", "photos": [{"id": "sbf-9", "contentType": "image/png",
+                                                "checksumSha256": None, "size": 1}]})
         sub = _wrap_submission(ev, None, None)  # no binder → unbound
         with self.assertRaises(DownloadError):
             await sub.photo.read()

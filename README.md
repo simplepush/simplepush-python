@@ -195,21 +195,23 @@ client.send_notification(topic="alerts", title="Door cam", image="https://cam.ex
 
 ## Submissions
 
-A **submission** is self-authored user content — a text body plus an optional
-photo, file, audio clip, and location — pushed into a user's own stream with
+A **submission** is self-authored user content — a text body, up to 10 each of
+photos, files and audio clips, and an optional location — pushed into a user's own stream with
 no associated task; a task reply without the task. Submissions are *created*
 by the app; the library *observes* them on the client's feed (both `Client`
 and `OrgClient`):
 
 ```python
 async for sub in client.submissions(timeout=300):
-    # sub: Submission — body / photo / file / audio / location
-    if sub.photo:
-        await sub.photo.save("./inbox")
+    # sub: Submission — body / photos / files / audios / location
+    for photo in sub.photos:
+        await photo.save("./inbox")
 ```
 
-`photo`/`file`/`audio` are download handles (`read()` / `save()` /
-`download_url()`); `audio` carries `duration_seconds`. `location` is inline
+Each entry of `photos`/`files`/`audios` is a download handle (`read()` /
+`save()` / `download_url()`); audio clips carry `duration_seconds`. The lists
+may be empty. `photo`/`file`/`audio` are the first entry of each list, or
+`None`. `location` is inline
 decoded data (latitude, longitude, accuracy, altitude, heading, speed,
 timestamp). The stream delivers submissions from now on: one created before
 the first read is skipped, by this machine's clock. `timeout=` stops iteration
